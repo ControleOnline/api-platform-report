@@ -1,0 +1,67 @@
+# Runs this module inside the reviewed api-community composition (app-community#2253):
+# the API boots with the module, the routes are registered and the module tests pass.
+name: Module checks
+
+on:
+  pull_request:
+    branches: [dev, staging, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: module-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api-community:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: module
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ControleOnline/api-community
+          ref: dev
+          path: api
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+
+      - name: Check PHP syntax
+        run: find module/src module/tests -type f -name '*.php' -print0 | xargs -0 -r -n1 php -l
+
+      - name: Install the reviewed API packages
+        working-directory: api
+        run: composer install --no-interaction --no-progress --prefer-dist --no-scripts
+
+      - name: Use this module in the API
+        run: |
+          set -eu
+          rm -rf api/vendor/controleonline/report
+          mkdir -p api/vendor/controleonline/report
+          rsync -a --exclude .git module/ api/vendor/controleonline/report/
+
+      - name: Verify application container boot and routes
+        working-directory: api
+        env:
+          APP_ENV: test
+        run: |
+          set -eu
+          php bin/console about --no-debug
+          php bin/console debug:router --no-debug | tee /tmp/routes.txt | grep -E '/report/' || true
+          grep -q '/report/dashboard/cards' /tmp/routes.txt
+          grep -q '/report/dashboard/summary' /tmp/routes.txt
+
+      - name: Module tests
+        working-directory: api
+        env:
+          APP_ENV: test
+        run: vendor/bin/phpunit -c phpunit.xml.dist vendor/controleonline/report/tests
