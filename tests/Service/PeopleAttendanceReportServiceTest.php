@@ -37,7 +37,7 @@ class PeopleAttendanceReportServiceTest extends TestCase
         $profile->setPeopleLink((new PeopleLink())->setCompany($company)->setPeople($employee)->setEnabled(true));
         // The department is a Category since api-platform-people moved it off free text.
         $profile->setDepartment((new Category())->setName('Estetica'));
-        $profile->setJobTitle('Recepcionista');
+        $profile->setJobTitle((new Category())->setName('Recepcionista'));
 
         $schedule = new PeopleSchedule();
         $schedule->setCompany($company);
