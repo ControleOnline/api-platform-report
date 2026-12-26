@@ -1,20 +1,21 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "rc": 1,
-  "branch": "rc/1.0.3-rc.1",
-  "baseMaster": "0c7e156eb36d54fe0a97b4dabd7bb656c71ee67f",
-  "baseTag": "v1.0.2",
+  "branch": "rc/1.0.4-rc.1",
+  "baseMaster": "40fa7eb323852250f7cded6b095fdc0ba1c56e93",
+  "baseTag": "v1.0.3",
   "tasks": [
-    1761
+    2253
   ],
   "taskRepository": "ControleOnline/app-community",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-report": "3420ca766d2f2ed56de8f64635b91d9bfbe46e39"
+    "ControleOnline/api-platform-report": "f25f60031fc0209f57a49ba8a7f88778f421e4b9"
   },
-  "sources": {
-    "versão de produção v1.0.2": "0c7e156eb36d54fe0a97b4dabd7bb656c71ee67f",
-    "staging": "13af86c112bb4505566ea89408b218743a822074",
-    "dev": "ba9ea0f50ef96822c56746e72a03b4dc35fd9068"
-  }
+  "composition": {
+    "task-2253": [
+      "ebe4798", "1116945", "89647ef"
+    ]
+  },
+  "note": "Catálogo único do dashboard + resumo em lote (sem tela). Publicado para a api-community dev poder consumir 1.0.4 antes do RC do app."
 }

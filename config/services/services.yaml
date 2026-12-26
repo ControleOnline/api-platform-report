@@ -17,3 +17,7 @@ services:
         tags: ['console.command']
     ControleOnline\Filter\:
         resource: '../../src/Filter'            
+    # app-community#2253: counts go through the same collection extensions (filters + domain security) as the API lists.
+    ControleOnline\Service\ReportDashboardCollectionCounter:
+        arguments:
+            $collectionExtensions: !tagged_iterator api_platform.doctrine.orm.query_extension.collection
