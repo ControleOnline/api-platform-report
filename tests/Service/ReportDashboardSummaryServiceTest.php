@@ -1,0 +1,112 @@
+<?php
+
+namespace ControleOnline\Tests\Service;
+
+use ControleOnline\Service\CollectionSummaryService;
+use ControleOnline\Service\ReportDashboardCatalog;
+use ControleOnline\Service\ReportDashboardCollectionCounter;
+use ControleOnline\Service\ReportDashboardSummaryService;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\TestCase;
+
+#[AllowMockObjectsWithoutExpectations]
+class ReportDashboardSummaryServiceTest extends TestCase
+{
+    private const NOW = '2026-12-26 15:30:00';
+
+    public function testReadsEveryCardWithTheSameFiltersAsTheDashboard(): void
+    {
+        $counter = $this->createMock(ReportDashboardCollectionCounter::class);
+        $countCalls = [];
+        $counter->method('count')->willReturnCallback(function (string $class, array $filters) use (&$countCalls) {
+            $countCalls[] = [$class, $filters];
+            return 7;
+        });
+        $summaryCalls = [];
+        $summaryService = $this->createMock(CollectionSummaryService::class);
+        $summaryService->method('buildSummary')->willReturnCallback(function ($operation, $uri, $context) use (&$summaryCalls) {
+            $summaryCalls[] = [$operation->getClass(), $operation->getNormalizationContext(), $context['filters']];
+            return ['sales' => ['sales' => ['totals' => ['revenue' => 1234.5, 'orders' => 3]]]];
+        });
+
+        $service = new ReportDashboardSummaryService(new ReportDashboardCatalog(), $counter, $summaryService);
+        $result = $service->summarize(
+            42,
+            'today',
+            ['closed-sales', 'period-orders', 'open-orders', 'clients', 'closed-sales'],
+            'America/Sao_Paulo',
+            new \DateTimeImmutable(self::NOW, new \DateTimeZone('America/Sao_Paulo'))
+        );
+
+        self::assertSame(['closed-sales', 'period-orders', 'open-orders', 'clients'], array_column($result['items'], 'id'));
+        self::assertSame([1234.5, 7, 7, 7], array_column($result['items'], 'value'));
+        self::assertSame(['ok', 'ok', 'ok', 'ok'], array_column($result['items'], 'status'));
+        self::assertSame(['today', 'today', 'current', 'current'], array_column($result['items'], 'period'));
+        self::assertSame('2026-12-26T15:30:00-03:00', $result['summary']['updatedAt']);
+        self::assertSame(42, $result['summary']['companyId']);
+
+        $day = ['after' => '2026-12-26 00:00:00', 'before' => '2026-12-26 23:59:59'];
+        self::assertSame([
+            'ControleOnline\\Entity\\Order',
+            ['groups' => ['order:read']],
+            ['orderType' => 'sale', 'provider' => '/people/42', 'orderDate' => $day, 'summary' => 'sales'],
+        ], $summaryCalls[0]);
+        self::assertSame(['ControleOnline\\Entity\\Order', ['provider' => '/people/42', 'orderDate' => $day]], $countCalls[0]);
+        self::assertSame(['ControleOnline\\Entity\\Order', ['orderType' => 'sale', 'status.realStatus' => 'open', 'provider' => '/people/42']], $countCalls[1]);
+        self::assertSame(['ControleOnline\\Entity\\People', ['link.linkType' => 'client', 'link.company' => '/people/42']], $countCalls[2]);
+    }
+
+    public function testWeekIsTheLastSevenDaysAndAllHasNoDateLimit(): void
+    {
+        $service = new ReportDashboardSummaryService(
+            new ReportDashboardCatalog(),
+            $this->createMock(ReportDashboardCollectionCounter::class),
+            $this->createMock(CollectionSummaryService::class)
+        );
+        $now = new \DateTimeImmutable(self::NOW);
+
+        [$after, $before] = $service->dateWindow('week', $now);
+        self::assertSame('2026-12-20 00:00:00', $after->format('Y-m-d H:i:s'));
+        self::assertSame('2026-12-26 23:59:59', $before->format('Y-m-d H:i:s'));
+        self::assertNull($service->dateWindow('all', $now));
+    }
+
+    public function testRemovedCardsAndFailuresAreReportedPerCard(): void
+    {
+        $counter = $this->createMock(ReportDashboardCollectionCounter::class);
+        $counter->method('count')->willThrowException(new \RuntimeException('SQL details'));
+        $service = new ReportDashboardSummaryService(new ReportDashboardCatalog(), $counter, $this->createMock(CollectionSummaryService::class));
+
+        $result = $service->summarize(1, 'all', ['gone', 'clients']);
+
+        self::assertSame('unavailable', $result['items'][0]['status']);
+        self::assertNull($result['items'][0]['value']);
+        self::assertSame('error', $result['items'][1]['status']);
+        self::assertNull($result['items'][1]['value']);
+        self::assertStringNotContainsString('SQL', (string) $result['items'][1]['error']);
+    }
+
+    public function testRejectsMissingCompanyAndUnknownPeriod(): void
+    {
+        $service = new ReportDashboardSummaryService(
+            new ReportDashboardCatalog(),
+            $this->createMock(ReportDashboardCollectionCounter::class),
+            $this->createMock(CollectionSummaryService::class)
+        );
+
+        $this->expectException(\InvalidArgumentException::class);
+        $service->summarize(0, 'today', ['clients']);
+    }
+
+    public function testLimitsTheNumberOfCardsPerCall(): void
+    {
+        $service = new ReportDashboardSummaryService(
+            new ReportDashboardCatalog(),
+            $this->createMock(ReportDashboardCollectionCounter::class),
+            $this->createMock(CollectionSummaryService::class)
+        );
+
+        $ids = array_map(static fn ($i) => 'x' . $i, range(1, 20));
+        self::assertCount(ReportDashboardSummaryService::MAX_CARDS, $service->summarize(1, 'today', $ids)['items']);
+    }
+}
