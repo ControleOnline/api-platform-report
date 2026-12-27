@@ -7,6 +7,15 @@
  * company and period. Each card value comes from the existing collections and summaries named in
  * ReportDashboardCatalog; nothing here recalculates a business rule. A failing card returns its own
  * error and does not fail the others.
+ *
+ * Optional extras for the widget chart (Luiz, 2026-12-26):
+ * - `series`: cards that also get the daily values of the last SERIES_DAYS days (ending today). A card
+ *   whose source has `seriesPath` reads them from the same summary as its value; a count card counts
+ *   each day; a card without a date filter has no series (null) and the widget degrades to the value.
+ * - `compare`: periodical cards also get `previous`, the value of the previous window of the same length
+ *   up to the same time of day (today → yesterday until now; week → the 7 days before), so the variation
+ *   compares like with like. `all` has no previous window.
+ * Errors are codes (`card_unavailable`, `load_failed`) that the app translates.
  */
 
 namespace ControleOnline\Service;
@@ -16,6 +25,10 @@ use ApiPlatform\Metadata\GetCollection;
 class ReportDashboardSummaryService
 {
     public const MAX_CARDS = 8;
+    public const MAX_SERIES_CARDS = 2;
+    public const SERIES_DAYS = 7;
+    public const ERROR_UNAVAILABLE = 'card_unavailable';
+    public const ERROR_LOAD_FAILED = 'load_failed';
 
     public function __construct(
         private ReportDashboardCatalog $catalog,
@@ -26,10 +39,18 @@ class ReportDashboardSummaryService
 
     /**
      * @param string[] $cardIds
+     * @param string[] $seriesCardIds cards (among $cardIds) that also return the daily series
      * @return array{items: array<int, array<string, mixed>>, summary: array<string, mixed>}
      */
-    public function summarize(int $companyId, string $period, array $cardIds, ?string $timezone = null, ?\DateTimeImmutable $now = null): array
-    {
+    public function summarize(
+        int $companyId,
+        string $period,
+        array $cardIds,
+        ?string $timezone = null,
+        ?\DateTimeImmutable $now = null,
+        array $seriesCardIds = [],
+        bool $compare = false
+    ): array {
         if ($companyId <= 0) {
             throw new \InvalidArgumentException('companyId is required.');
         }
@@ -40,14 +61,12 @@ class ReportDashboardSummaryService
         $zone = $this->resolveTimezone($timezone);
         $now = ($now ?? new \DateTimeImmutable('now'))->setTimezone($zone);
         $updatedAt = $now->format(\DateTimeInterface::ATOM);
-        $cardIds = array_slice(array_values(array_unique(array_filter(
-            array_map(static fn ($id) => trim((string) $id), $cardIds),
-            static fn (string $id) => '' !== $id
-        ))), 0, self::MAX_CARDS);
+        $cardIds = array_slice($this->cleanIds($cardIds), 0, self::MAX_CARDS);
+        $seriesCardIds = array_slice(array_values(array_intersect($this->cleanIds($seriesCardIds), $cardIds)), 0, self::MAX_SERIES_CARDS);
 
         $items = [];
         foreach ($cardIds as $cardId) {
-            $items[] = $this->summarizeCard($cardId, $companyId, $period, $now, $updatedAt);
+            $items[] = $this->summarizeCard($cardId, $companyId, $period, $now, $updatedAt, in_array($cardId, $seriesCardIds, true), $compare);
         }
 
         return [
@@ -58,6 +77,7 @@ class ReportDashboardSummaryService
                 'timezone' => $zone->getName(),
                 'updatedAt' => $updatedAt,
                 'catalogVersion' => $this->catalog->version(),
+                'seriesDays' => self::SERIES_DAYS,
             ],
         ];
     }
@@ -72,14 +92,32 @@ class ReportDashboardSummaryService
         };
     }
 
-    private function summarizeCard(string $cardId, int $companyId, string $period, \DateTimeImmutable $now, string $updatedAt): array
+    /** Window right before the period, with the same length and cut at the same time of day as now. */
+    public function previousWindow(string $period, \DateTimeImmutable $now): ?array
     {
+        return match ($period) {
+            'today' => [$now->modify('-1 day')->setTime(0, 0, 0), $now->modify('-1 day')],
+            'week' => [$now->modify('-13 days')->setTime(0, 0, 0), $now->modify('-7 days')],
+            default => null,
+        };
+    }
+
+    private function summarizeCard(
+        string $cardId,
+        int $companyId,
+        string $period,
+        \DateTimeImmutable $now,
+        string $updatedAt,
+        bool $withSeries,
+        bool $compare
+    ): array {
         $card = $this->catalog->find($cardId);
         $item = [
             'id' => $cardId,
             'status' => 'ok',
             'value' => null,
             'previous' => null,
+            'series' => null,
             'format' => $card['format'] ?? null,
             'period' => null,
             'updatedAt' => $updatedAt,
@@ -88,59 +126,134 @@ class ReportDashboardSummaryService
 
         if (null === $card) {
             // Removed or deactivated: the widget shows it as unavailable instead of an old value.
-            return ['status' => 'unavailable', 'error' => 'Card indisponível.'] + $item;
+            return ['status' => 'unavailable', 'error' => self::ERROR_UNAVAILABLE] + $item;
         }
 
+        $source = $card['source'];
         $periodical = [] !== ($card['periods'] ?? []);
         $item['period'] = $periodical ? $period : 'current';
+        $dated = $periodical && isset($source['dateFilter']);
 
         try {
-            $item['value'] = $this->readValue($card['source'], $companyId, $periodical ? $period : 'all', $now);
+            $item['value'] = $this->readValue($source, $companyId, $dated ? $this->dateWindow($period, $now) : null);
         } catch (\Throwable) {
             // Never leak query details to the widget; the card just reports that it could not be read.
-            $item['status'] = 'error';
-            $item['error'] = 'Não foi possível carregar.';
+            return ['status' => 'error', 'error' => self::ERROR_LOAD_FAILED] + $item;
+        }
+
+        // The extras never fail the card: without them the widget shows the value alone.
+        if ($compare && $dated && null !== ($window = $this->previousWindow($period, $now))) {
+            try {
+                $item['previous'] = $this->readValue($source, $companyId, $window);
+            } catch (\Throwable) {
+                $item['previous'] = null;
+            }
+        }
+        if ($withSeries && $dated) {
+            try {
+                $item['series'] = $this->readSeries($source, $companyId, $now);
+            } catch (\Throwable) {
+                $item['series'] = null;
+            }
         }
 
         return $item;
     }
 
-    private function readValue(array $source, int $companyId, string $period, \DateTimeImmutable $now): int|float|null
+    /** @return array<int, array{date: string, value: int|float}> one point per day, oldest first, missing days as 0 */
+    private function readSeries(array $source, int $companyId, \DateTimeImmutable $now): array
+    {
+        $first = $now->modify('-' . (self::SERIES_DAYS - 1) . ' days')->setTime(0, 0, 0);
+        $days = [];
+        for ($offset = 0; $offset < self::SERIES_DAYS; ++$offset) {
+            $days[] = $first->modify('+' . $offset . ' days');
+        }
+
+        if ('summary' === $source['aggregate'] && isset($source['seriesPath'], $source['seriesValue'])) {
+            $buckets = $this->pathValue($this->readSummary($source, $companyId, [$first, $now->setTime(23, 59, 59)]), $source['seriesPath']);
+            $byDay = [];
+            foreach (is_array($buckets) ? $buckets : [] as $bucket) {
+                if (is_array($bucket) && isset($bucket['key']) && is_numeric($bucket[$source['seriesValue']] ?? null)) {
+                    $byDay[(string) $bucket['key']] = 0 + $bucket[$source['seriesValue']];
+                }
+            }
+
+            return array_map(static fn (\DateTimeImmutable $day) => [
+                'date' => $day->format('Y-m-d'),
+                'value' => $byDay[$day->format('Y-m-d')] ?? 0,
+            ], $days);
+        }
+
+        if ('count' !== $source['aggregate']) {
+            throw new \UnexpectedValueException('Card without a daily series.');
+        }
+
+        return array_map(fn (\DateTimeImmutable $day) => [
+            'date' => $day->format('Y-m-d'),
+            'value' => $this->readValue($source, $companyId, [$day, $day->setTime(23, 59, 59)]),
+        ], $days);
+    }
+
+    private function readValue(array $source, int $companyId, ?array $window): int|float|null
+    {
+        if ('count' === $source['aggregate']) {
+            return $this->counter->count($source['resource'], $this->filters($source, $companyId, $window));
+        }
+
+        $value = $this->pathValue($this->readSummary($source, $companyId, $window), $source['path']);
+        if (!is_numeric($value)) {
+            throw new \UnexpectedValueException('Summary value is not numeric.');
+        }
+
+        return 0 + $value;
+    }
+
+    private function readSummary(array $source, int $companyId, ?array $window): array
+    {
+        $filters = $this->filters($source, $companyId, $window);
+        $filters['summary'] = $source['summary'];
+
+        return $this->collectionSummaryService->buildSummary(
+            new GetCollection(class: $source['resource'], normalizationContext: ['groups' => $source['groups'] ?? []]),
+            [],
+            ['filters' => $filters]
+        ) ?? [];
+    }
+
+    private function filters(array $source, int $companyId, ?array $window): array
     {
         $filters = $source['filters'] ?? [];
         $filters[$source['companyFilter']] = sprintf('/people/%d', $companyId);
-
-        $window = isset($source['dateFilter']) ? $this->dateWindow($period, $now) : null;
-        if (null !== $window) {
+        if (null !== $window && isset($source['dateFilter'])) {
             $filters[$source['dateFilter']] = [
                 'after' => $window[0]->format('Y-m-d H:i:s'),
                 'before' => $window[1]->format('Y-m-d H:i:s'),
             ];
         }
 
-        if ('count' === $source['aggregate']) {
-            return $this->counter->count($source['resource'], $filters);
-        }
+        return $filters;
+    }
 
-        $filters['summary'] = $source['summary'];
-        $summary = $this->collectionSummaryService->buildSummary(
-            new GetCollection(class: $source['resource'], normalizationContext: ['groups' => $source['groups'] ?? []]),
-            [],
-            ['filters' => $filters]
-        ) ?? [];
-
+    private function pathValue(array $summary, string $path): mixed
+    {
         $value = $summary;
-        foreach (explode('.', $source['path']) as $segment) {
+        foreach (explode('.', $path) as $segment) {
             if (!is_array($value) || !array_key_exists($segment, $value)) {
-                throw new \UnexpectedValueException('Summary without ' . $source['path']);
+                throw new \UnexpectedValueException('Summary without ' . $path);
             }
             $value = $value[$segment];
         }
-        if (!is_numeric($value)) {
-            throw new \UnexpectedValueException('Summary value is not numeric.');
-        }
 
-        return 0 + $value;
+        return $value;
+    }
+
+    /** @return string[] */
+    private function cleanIds(array $ids): array
+    {
+        return array_values(array_unique(array_filter(
+            array_map(static fn ($id) => trim((string) $id), $ids),
+            static fn (string $id) => '' !== $id
+        )));
     }
 
     private function resolveTimezone(?string $timezone): \DateTimeZone
