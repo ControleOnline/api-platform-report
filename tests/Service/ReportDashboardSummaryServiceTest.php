@@ -2,11 +2,13 @@
 
 namespace ControleOnline\Tests\Service;
 
+use ApiPlatform\Metadata\GetCollection;
 use ControleOnline\Service\CollectionSummaryService;
 use ControleOnline\Service\ReportDashboardCatalog;
 use ControleOnline\Service\ReportDashboardCollectionCounter;
 use ControleOnline\Service\ReportDashboardSummaryService;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 #[AllowMockObjectsWithoutExpectations]
@@ -16,7 +18,7 @@ class ReportDashboardSummaryServiceTest extends TestCase
 
     public function testReadsEveryCardWithTheSameFiltersAsTheDashboard(): void
     {
-        $counter = $this->createMock(ReportDashboardCollectionCounter::class);
+        $counter = self::counterWithOperations($this->createMock(ReportDashboardCollectionCounter::class));
         $countCalls = [];
         $counter->method('count')->willReturnCallback(function (string $class, array $filters) use (&$countCalls) {
             $countCalls[] = [$class, $filters];
@@ -25,6 +27,11 @@ class ReportDashboardSummaryServiceTest extends TestCase
         $summaryCalls = [];
         $summaryService = $this->createMock(CollectionSummaryService::class);
         $summaryService->method('buildSummary')->willReturnCallback(function ($operation, $uri, $context) use (&$summaryCalls) {
+            // The real operation (with its declared filters) goes both as argument and in the context.
+            self::assertSame($operation, $context['operation']);
+            self::assertSame(['stub-filter'], $operation->getFilters());
+            self::assertSame(['order:read'], $context['groups']);
+            self::assertSame([], $context['request']->query->all());
             $summaryCalls[] = [$operation->getClass(), $operation->getNormalizationContext(), $context['filters']];
             return ['sales' => ['sales' => ['totals' => ['revenue' => 1234.5, 'orders' => 3]]]];
         });
@@ -54,6 +61,37 @@ class ReportDashboardSummaryServiceTest extends TestCase
         self::assertSame(['ControleOnline\\Entity\\Order', ['provider' => '/people/42', 'orderDate' => $day]], $countCalls[0]);
         self::assertSame(['ControleOnline\\Entity\\Order', ['orderType' => 'sale', 'status.realStatus' => 'open', 'provider' => '/people/42']], $countCalls[1]);
         self::assertSame(['ControleOnline\\Entity\\People', ['link.linkType' => 'client', 'link.company' => '/people/42']], $countCalls[2]);
+    }
+
+    public function testSummaryCardFailsInsteadOfReadingWithoutTheCollectionFilters(): void
+    {
+        // No resolvable collection operation: never fall back to a filterless one (api-platform-report#21).
+        $summaryService = $this->createMock(CollectionSummaryService::class);
+        $summaryService->expects(self::never())->method('buildSummary');
+        $service = new ReportDashboardSummaryService(
+            new ReportDashboardCatalog(),
+            $this->createMock(ReportDashboardCollectionCounter::class),
+            $summaryService
+        );
+
+        $item = $service->summarize(1, 'today', ['closed-sales'])['items'][0];
+
+        self::assertSame('error', $item['status']);
+        self::assertNull($item['value']);
+    }
+
+    /** Counter mock that resolves a collection operation carrying a declared filter, like the metadata factory. */
+    public static function counterWithOperations(MockObject $counter): MockObject
+    {
+        $counter->method('collectionOperation')->willReturnCallback(
+            static fn (string $class, array $groups = []) => new GetCollection(
+                class: $class,
+                normalizationContext: ['groups' => $groups],
+                filters: ['stub-filter']
+            )
+        );
+
+        return $counter;
     }
 
     public function testWeekIsTheLastSevenDaysAndAllHasNoDateLimit(): void
