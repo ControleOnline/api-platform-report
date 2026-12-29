@@ -1,21 +1,24 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.5",
   "rc": 1,
-  "branch": "rc/1.0.4-rc.1",
-  "baseMaster": "40fa7eb323852250f7cded6b095fdc0ba1c56e93",
-  "baseTag": "v1.0.3",
+  "branch": "rc/1.0.5-rc.1",
+  "baseMaster": "491bebd224f6cd239412aabe09fd8419155cbd0b",
+  "baseTag": "v1.0.4",
   "tasks": [
-    2253
+    21
   ],
-  "taskRepository": "ControleOnline/app-community",
+  "taskRepository": "ControleOnline/api-platform-report",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-report": "f25f60031fc0209f57a49ba8a7f88778f421e4b9"
+    "ControleOnline/api-platform-report": "0b6fea8c717eb662a5c5a1589807dfcf650b90b6"
   },
   "composition": {
-    "task-2253": [
-      "ebe4798", "1116945", "89647ef"
+    "task-21": [
+      "272dc2c840c3eadd20277ac32e29db43c339b051",
+      "9534c4c46e79b28dbaae6e01f019484c8594219f",
+      "a6dbba68cdc066671f5e3a96eca4f8268a684983",
+      "0621d6575ab88997e307e12f4973cb78574ab463",
+      "b8fab026e2a90f22e4d9293645334b0f31513fff"
     ]
-  },
-  "note": "Catálogo único do dashboard + resumo em lote (sem tela). Publicado para a api-community dev poder consumir 1.0.4 antes do RC do app."
+  }
 }
