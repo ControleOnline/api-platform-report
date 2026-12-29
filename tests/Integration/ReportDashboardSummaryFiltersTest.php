@@ -122,7 +122,10 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
             $read('resourceMetadataCollectionFactory'),
             $read('managerRegistry'),
             $extensions,
-            null,
+            // Same Doctrine links handlers the container gives the real summary service.
+            (new \ReflectionProperty(CollectionSummaryService::class, 'handleLinksLocator'))->getValue(
+                static::getContainer()->get(CollectionSummaryService::class)
+            ),
             $this->resolverLocator()
         );
 
