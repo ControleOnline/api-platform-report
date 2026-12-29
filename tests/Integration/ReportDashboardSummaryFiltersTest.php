@@ -9,6 +9,7 @@ use ControleOnline\Service\ReportDashboardCatalog;
 use ControleOnline\Service\ReportDashboardCollectionCounter;
 use ControleOnline\Service\ReportDashboardSummaryService;
 use ApiPlatform\Metadata\Operation;
+use ApiPlatform\State\ProviderInterface;
 use Doctrine\ORM\QueryBuilder;
 use Psr\Container\ContainerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -26,6 +27,8 @@ use Symfony\Component\HttpFoundation\Request;
 class ReportDashboardSummaryFiltersTest extends KernelTestCase
 {
     private const ORDER = 'ControleOnline\\Entity\\Order';
+    private const PEOPLE = 'ControleOnline\\Entity\\People';
+    private const PEOPLE_PROVIDER = 'ControleOnline\\State\\PeopleItemProvider';
     private const SALES_RESOLVER = 'ControleOnline\\Service\\OrderSalesSummaryResolver';
     private const TODAY = '2026-12-26 15:30:00';
 
@@ -103,6 +106,22 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
     private function dashboard(): ReportDashboardSummaryService
     {
         self::bootKernel();
+        $container = static::getContainer();
+        // `/people/{id}` in the company filter is resolved by PeopleItemProvider, which needs a logged user and
+        // the database (its company-scope guard). Only that lookup is swapped for a Doctrine reference; the
+        // IriConverter, SearchFilter and DateFilter stay real. Must run before any filter is instantiated.
+        $peopleManager = $container->get('doctrine')->getManagerForClass(self::PEOPLE);
+        $container->set(self::PEOPLE_PROVIDER, new class ($peopleManager) implements ProviderInterface {
+            public function __construct(private object $manager)
+            {
+            }
+
+            public function provide(Operation $operation, array $uriVariables = [], array $context = []): object|array|null
+            {
+                return $this->manager->getReference(ReportDashboardSummaryFiltersTest::peopleClass(), (int) ($uriVariables['id'] ?? 0));
+            }
+        });
+
         /** @var ReportDashboardCollectionCounter $counter */
         $counter = static::getContainer()->get(ReportDashboardCollectionCounter::class);
 
@@ -160,6 +179,11 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
                 return ReportDashboardSummaryFiltersTest::salesResolverId() === $id;
             }
         };
+    }
+
+    public static function peopleClass(): string
+    {
+        return self::PEOPLE;
     }
 
     public static function salesResolverId(): string
