@@ -41,6 +41,12 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
     /** @var QueryBuilder[] */
     private array $queries = [];
 
+    // module-checks runs phpunit from the api-community root without KERNEL_CLASS in the environment.
+    protected static function getKernelClass(): string
+    {
+        return $_ENV['KERNEL_CLASS'] ?? $_SERVER['KERNEL_CLASS'] ?? 'App\\Kernel';
+    }
+
     public function testCompanyAndPeriodRestrictTheClosedSalesSummary(): void
     {
         $service = $this->dashboard();
