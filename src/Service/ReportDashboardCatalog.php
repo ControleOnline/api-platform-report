@@ -14,6 +14,8 @@
  *   user's runtime menu, and the API keeps applying the domain security extensions to every read.
  * - `route` is the screen opened when the card (or the widget metric) is tapped.
  * - `widgetSizes` lists the widget sizes the card fits in; an empty list keeps it out of the widget.
+ * - `source.seriesPath`/`seriesValue` (optional) point at the daily buckets of the same summary, for the
+ *   widget chart; count cards get a daily count instead, cards without `dateFilter` have no series.
  * - `active: false` removes the card from both catalogs; a widget configured with it shows it as unavailable.
  */
 
@@ -46,6 +48,9 @@ class ReportDashboardCatalog
                 'summary' => 'sales',
                 'groups' => ['order:read'],
                 'path' => 'sales.sales.totals.revenue',
+                // Daily buckets of the same summary, used for the widget chart.
+                'seriesPath' => 'sales.sales.daily',
+                'seriesValue' => 'revenue',
                 'companyFilter' => 'provider',
                 'dateFilter' => 'orderDate',
                 'filters' => ['orderType' => 'sale'],
