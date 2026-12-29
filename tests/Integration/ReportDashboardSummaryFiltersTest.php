@@ -12,6 +12,7 @@ use ApiPlatform\Metadata\Operation;
 use Doctrine\ORM\QueryBuilder;
 use Psr\Container\ContainerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\HttpFoundation\Request;
 
 /*
  * Summary cards apply the same company, period and fixed filters as the count cards (api-platform-report#21).
@@ -40,6 +41,8 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
 
     /** @var QueryBuilder[] */
     private array $queries = [];
+    private ReportDashboardCollectionCounter $counter;
+    private CollectionSummaryService $summaryService;
 
     // module-checks runs phpunit from the api-community root without KERNEL_CLASS in the environment.
     protected static function getKernelClass(): string
@@ -81,6 +84,17 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
     private function closedSales(ReportDashboardSummaryService $service, int $companyId, string $period, \DateTimeImmutable $now): mixed
     {
         $item = $service->summarize($companyId, $period, ['closed-sales'], 'America/Sao_Paulo', $now)['items'][0];
+        if ('ok' !== $item['status']) {
+            // The service hides the cause from the widget; replay the same summary call to surface it here.
+            $operation = $this->counter->collectionOperation(self::ORDER, ['order:read']);
+            $this->summaryService->buildSummary($operation, [], [
+                'filters' => ['orderType' => 'sale', 'provider' => '/people/' . $companyId, 'summary' => 'sales'],
+                'operation' => $operation,
+                'resource_class' => self::ORDER,
+                'groups' => ['order:read'],
+                'request' => new Request(),
+            ]);
+        }
         self::assertSame('ok', $item['status'], sprintf('closed-sales %d/%s: %s', $companyId, $period, (string) $item['error']));
 
         return $item['value'];
@@ -103,7 +117,8 @@ class ReportDashboardSummaryFiltersTest extends KernelTestCase
         }
         self::assertNotEmpty($extensions, 'FilterExtension must be registered');
 
-        $summaryService = new CollectionSummaryService(
+        $this->counter = $counter;
+        $this->summaryService = $summaryService = new CollectionSummaryService(
             $read('resourceMetadataCollectionFactory'),
             $read('managerRegistry'),
             $extensions,
