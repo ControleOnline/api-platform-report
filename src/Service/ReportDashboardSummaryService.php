@@ -20,7 +20,7 @@
 
 namespace ControleOnline\Service;
 
-use ApiPlatform\Metadata\GetCollection;
+use Symfony\Component\HttpFoundation\Request;
 
 class ReportDashboardSummaryService
 {
@@ -213,11 +213,7 @@ class ReportDashboardSummaryService
         $filters = $this->filters($source, $companyId, $window);
         $filters['summary'] = $source['summary'];
 
-        return $this->collectionSummaryService->buildSummary(
-            new GetCollection(class: $source['resource'], normalizationContext: ['groups' => $source['groups'] ?? []]),
-            [],
-            ['filters' => $filters]
-        ) ?? [];
+        return $this->buildSummary($source, $filters);
     }
 
     private function filters(array $source, int $companyId, ?array $window): array
@@ -254,6 +250,35 @@ class ReportDashboardSummaryService
             array_map(static fn ($id) => trim((string) $id), $ids),
             static fn (string $id) => '' !== $id
         )));
+    }
+
+    /**
+     * Summary of the real collection operation (api-platform-report#21).
+     *
+     * A bare `new GetCollection()` declares no filters, so ApiPlatform's FilterExtension returned early and
+     * companyFilter, dateFilter and filters were silently dropped. The operation now comes from the same
+     * metadata factory as the count cards. The empty request keeps the dashboard's own query string
+     * (companyId, period, cards, ...) out of the collection filters, exactly like the counter.
+     */
+    private function buildSummary(array $source, array $filters): array
+    {
+        $groups = $source['groups'] ?? [];
+        $operation = $this->counter->collectionOperation($source['resource'], $groups);
+        if (null === $operation) {
+            throw new \RuntimeException(sprintf('No collection for %s.', $source['resource']));
+        }
+
+        $context = [
+            'filters' => $filters,
+            'operation' => $operation,
+            'resource_class' => $source['resource'],
+            'request' => new Request(),
+        ];
+        if ([] !== $groups) {
+            $context['groups'] = $groups;
+        }
+
+        return $this->collectionSummaryService->buildSummary($operation, [], $context) ?? [];
     }
 
     private function resolveTimezone(?string $timezone): \DateTimeZone

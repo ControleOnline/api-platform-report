@@ -16,6 +16,7 @@ use ApiPlatform\Doctrine\Orm\Extension\FilterEagerLoadingExtension;
 use ApiPlatform\Doctrine\Orm\Extension\OrderExtension;
 use ApiPlatform\Doctrine\Orm\Extension\PaginationExtension;
 use ApiPlatform\Doctrine\Orm\Util\QueryNameGenerator;
+use ApiPlatform\Metadata\CollectionOperationInterface;
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\Metadata\Resource\Factory\ResourceMetadataCollectionFactoryInterface;
 use Doctrine\Persistence\ManagerRegistry;
@@ -69,10 +70,36 @@ class ReportDashboardCollectionCounter
         return (int) $queryBuilder->getQuery()->getSingleScalarResult();
     }
 
-    private function collectionOperation(string $resourceClass): ?Operation
+    /**
+     * Real collection operation of the resource, carrying its declared filters (api-platform-report#21).
+     *
+     * With $groups, prefers the collection whose normalization groups match them (for Order, `order:read`
+     * picks `GET /orders` instead of the first declared `GET /cart`), so summaries gated by groups stay
+     * enabled. Without a match it falls back to the first collection, the one count() uses.
+     *
+     * @param string[] $groups
+     */
+    public function collectionOperation(string $resourceClass, array $groups = []): ?Operation
     {
         try {
-            return $this->resourceMetadataCollectionFactory->create($resourceClass)->getOperation(null, true);
+            $resourceMetadata = $this->resourceMetadataCollectionFactory->create($resourceClass);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if ([] !== $groups) {
+            foreach ($resourceMetadata as $resource) {
+                foreach ($resource->getOperations() ?? [] as $operation) {
+                    $operationGroups = (array) ($operation->getNormalizationContext()['groups'] ?? []);
+                    if ($operation instanceof CollectionOperationInterface && [] !== array_intersect($groups, $operationGroups)) {
+                        return $operation;
+                    }
+                }
+            }
+        }
+
+        try {
+            return $resourceMetadata->getOperation(null, true);
         } catch (\Throwable) {
             return null;
         }
