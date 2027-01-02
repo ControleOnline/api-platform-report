@@ -1,16 +1,17 @@
 {
   "version": "1.0.5",
-  "rc": 1,
-  "branch": "rc/1.0.5-rc.1",
+  "rc": 2,
+  "branch": "rc/1.0.5-rc.2",
   "baseMaster": "491bebd224f6cd239412aabe09fd8419155cbd0b",
   "baseTag": "v1.0.4",
   "tasks": [
-    21
+    21,
+    2253
   ],
   "taskRepository": "ControleOnline/api-platform-report",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-report": "0b6fea8c717eb662a5c5a1589807dfcf650b90b6"
+    "ControleOnline/api-platform-report": "433ffb466c9bccb178078a99dfe15db1c871f520"
   },
   "composition": {
     "task-21": [
@@ -19,6 +20,17 @@
       "a6dbba68cdc066671f5e3a96eca4f8268a684983",
       "0621d6575ab88997e307e12f4973cb78574ab463",
       "b8fab026e2a90f22e4d9293645334b0f31513fff"
+    ],
+    "app-community#2253": [
+      "be9ff72854928f15f78638ea7acf0db7fc6b57a5"
     ]
+  },
+  "baseStaging": "196c01e116e92ea0fd90880d4da68f48983ab9b1",
+  "taskRepositories": {
+    "21": "ControleOnline/api-platform-report",
+    "2253": "ControleOnline/app-community"
+  },
+  "resolution": {
+    "app-community#2253": "cherry-pick of be9ff72 conflicted with #21 in ReportDashboardSummaryService.php; the 5 src/test files resolved to origin/dev blobs (dev = #2253 + #21 as accepted by QA). #16 chore left out."
   }
 }
